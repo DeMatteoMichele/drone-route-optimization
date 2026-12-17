@@ -1,0 +1,197 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\title{Drone Inspection Routing:\\Problem, Strategy and MILP Formulation}
+\author{Andrea Compagnoni \and Davis Crippa \and Michele De Matteo}
+\date{Foundations of Operations Research, Politecnico di Milano, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Problem}
+
+A drone has to inspect every point of a 3D grid around a building and
+minimise the total flight time. Every trip starts and ends at a charging
+base on the ground, and the energy spent in one trip cannot exceed the
+battery capacity $C$. The drone recharges fully at the base between two
+trips.
+
+\paragraph{Charging base.} The base lies on the ground ($z = 0$), on a grid
+of candidate points given for each building. The code places it at the
+candidate point closest, in the $xy$ plane, to the centroid of the
+inspection points.
+
+\paragraph{Arcs.} Two inspection points are connected in both directions
+if their Euclidean distance is at most 4, or if they are aligned along one
+axis (two of their coordinates differ by at most 0.5) and their distance is
+at most 11. The base connects, in both directions and at any distance, only
+to the \emph{entry points}: the inspection points with $y \le \bar y$.
+
+\paragraph{Time and energy.} Let $d_h$ and $d_v$ be the horizontal distance
+and the vertical difference of an arc. The drone flies at speed 1.5
+horizontally, 1 upwards and 2 downwards, and consumes 10, 50 and 5 units of
+energy per unit of distance, respectively. An oblique arc takes the slower of
+its horizontal and vertical components and consumes the energy of both:
+\[
+  t_{ij} = \max\!\left(\frac{d_h}{1.5},\ \frac{d_v^+}{1} + \frac{d_v^-}{2}\right),
+  \qquad
+  e_{ij} = 10\, d_h + 50\, d_v^+ + 5\, d_v^-,
+\]
+where $d_v^+$ and $d_v^-$ are the ascent and the descent of the arc (at most
+one of them is non-zero). Times and energies are rounded to two decimals.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+                                     & Building 1        & Building 2 \\
+    \midrule
+    Inspection points                & 64                & 696 \\
+    Battery capacity $C$             & 3\,600            & 21\,600 \\
+    Entry points: $y \le \bar y$     & $-12.5$           & $-20$ \\
+    Candidate bases ($x \times y$)   & $[-8, 5] \times [-17, -15]$ & $[-10, 10] \times [-31, -30]$ \\
+    Clusters (trips) $K$             & 1                 & 4 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Instance parameters (integer ranges for the candidate bases).}
+\end{table}
+
+\section{Solution strategy}
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Graph and reachability.} Build the directed graph of the
+    arcs above. Keep the inspection points that are reachable from the base
+    and from which the base is reachable (Dijkstra on energy, forward and on
+    the reversed graph).
+  \item \textbf{Clustering.} Split the valid points into $K$ clusters with
+    K-means on their 3D coordinates (\texttt{scipy.cluster.vq.kmeans2},
+    seed 90). Each cluster becomes one trip.
+  \item \textbf{One MILP per cluster.} Solve the model of
+    Section~\ref{sec:model} with a single trip ($|H| = 1$). Its service
+    nodes $S$ are the points of the cluster. Its transit nodes $T$ are the
+    other nodes on the minimum-energy paths between the base and each
+    service node: the drone may fly through them, but does not have to
+    inspect them.
+  \item \textbf{Global MILP (for comparison).} Solve the same model on all
+    valid points at once, with $|H| = K$ trips and no transit nodes. When
+    the clustered solution is complete, it is given to the solver as a warm
+    start.
+\end{enumerate}
+
+\section{MILP model}
+\label{sec:model}
+
+\paragraph{Sets.}
+\begin{itemize}[leftmargin=*]
+  \item $B$: the base (one node);
+  \item $S$: service nodes, which must be inspected;
+  \item $T$: transit nodes, which may be crossed;
+  \item $N = B \cup S \cup T$: all nodes of the model;
+  \item $A \subseteq N \times N$: arcs between nodes of $N$;
+  \item $H$: trips.
+\end{itemize}
+
+\paragraph{Parameters.} $t_{ij}$ and $e_{ij}$: flight time and energy of arc
+$(i,j) \in A$; $C$: battery capacity.
+
+\paragraph{Variables.}
+\begin{align*}
+  x_{ij}^h &\in \{0, 1\} && 1 \text{ if trip } h \text{ flies along arc } (i,j), \\
+  y_b      &\in \{0, 1\} && 1 \text{ if node } b \in B \text{ is the base}, \\
+  f_{ij}^h &\in [0, |N|] && \text{flow on arc } (i,j) \text{ in trip } h
+                            \text{ (subtour elimination)}.
+\end{align*}
+
+\paragraph{Objective.} Minimise the total flight time:
+\begin{equation}
+  \min \sum_{h \in H} \sum_{(i,j) \in A} t_{ij}\, x_{ij}^h
+\end{equation}
+
+\paragraph{Constraints.}
+\begin{align}
+  & \sum_{b \in B} y_b = 1
+    \label{c:base} \\
+  & \sum_{h \in H} \sum_{j : (j,i) \in A} x_{ji}^h \ge 1
+    && \forall i \in S
+    \label{c:cover} \\
+  & \sum_{j : (j,i) \in A} x_{ji}^h = \sum_{j : (i,j) \in A} x_{ij}^h
+    && \forall i \in N,\ h \in H
+    \label{c:balance} \\
+  & \sum_{j : (b,j) \in A} x_{bj}^h \le y_b
+    && \forall b \in B,\ h \in H
+    \label{c:depart} \\
+  & \sum_{(i,j) \in A} e_{ij}\, x_{ij}^h \le C
+    && \forall h \in H
+    \label{c:battery} \\
+  & f_{ij}^h \le |N|\, x_{ij}^h
+    && \forall (i,j) \in A,\ h \in H
+    \label{c:flowarc} \\
+  & \sum_{j : (j,i) \in A} f_{ji}^h - \sum_{j : (i,j) \in A} f_{ij}^h
+    = \sum_{j : (j,i) \in A} x_{ji}^h
+    && \forall i \in S,\ h \in H
+    \label{c:flowservice} \\
+  & \sum_{j : (j,i) \in A} f_{ji}^h - \sum_{j : (i,j) \in A} f_{ij}^h = 0
+    && \forall i \in T,\ h \in H
+    \label{c:flowtransit} \\
+  & \sum_{(i,j) \in A} x_{ij}^h \ge \sum_{(i,j) \in A} x_{ij}^{h+1}
+    && h = 1, \dots, |H| - 1
+    \label{c:symmetry}
+\end{align}
+
+\begin{itemize}[leftmargin=*]
+  \item \eqref{c:base} selects one base; with $|B| = 1$ it fixes $y_b = 1$.
+  \item \eqref{c:cover} visits every service node at least once, and
+    \eqref{c:balance} makes each trip leave every node it enters.
+  \item \eqref{c:depart} lets each trip leave the base at most once. A trip
+    may stay unused, so the global model uses \emph{up to} $|H|$ trips.
+  \item \eqref{c:battery} bounds the energy of every trip by the battery
+    capacity.
+  \item \eqref{c:flowarc}--\eqref{c:flowtransit} are a single-commodity
+    flow (SCF) formulation. Flow can only travel on arcs of the trip, each
+    service node absorbs one unit per visit, and transit nodes pass it on.
+    Only the base has no balance constraint, so it is the only source:
+    every node of a trip must be connected to the base, which rules out
+    subtours. A node may be visited more than once, hence the demand equals
+    the number of visits.
+  \item \eqref{c:symmetry} orders the trips by number of arcs, to remove
+    symmetric solutions in the global model.
+\end{itemize}
+
+Since a trip can enter a node more than once, the tour of each trip is read
+from the solution as an Eulerian circuit of its arcs (Hierholzer's
+algorithm), starting from the base.
+
+\paragraph{Size.} On building 2 the global model with $|H| = 4$ has
+37\,377 variables (18\,689 binary) and 24\,968 constraints. The four
+cluster models have between 2\,349 and 5\,549 variables.
+
+\section{Results on building 2}
+
+The run stored in \texttt{results/building\_2\_gap.json} uses HiGHS with
+$K = 4$, a time limit of 1\,500\,s for each cluster model and of 7\,200\,s
+for the global model.
+
+\begin{center}
+  \begin{tabular}{lrrrl}
+    \toprule
+    Approach & Time & Flight time & Bound & Gap \\
+    \midrule
+    K-means + one MILP per cluster & 178\,s   & 2\,407.46 & 2\,068.92 & 14.1\,\% \\
+    Global MILP, warm-started      & 7\,200\,s & 2\,407.46 & 1\,719.32 & 28.6\,\% (time limit) \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+The global MILP starts from the clustered solution and does not improve it
+in two hours. The bound of the clustered approach is the sum of the bounds
+of the four cluster models, so it holds for the clustered problem only.
+The bound of the global model limits the loss due to clustering to at
+most 40\,\% in the worst case: $(2407.46 - 1719.32) / 1719.32 = 0.40$.
+
+\end{document}
