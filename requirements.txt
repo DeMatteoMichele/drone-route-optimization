@@ -1,6 +1,9 @@
-pandas>=2.0.0
-numpy>=1.24.0
-matplotlib>=3.7.0
+# Tested with Python 3.12, numpy 2.4, pandas 3.0, scipy 1.17,
+# networkx 3.6, matplotlib 3.10, mip 1.17 and highsbox 1.15.
+numpy>=1.24
+pandas>=2.0
+scipy>=1.10
 networkx>=3.0
-mip>=1.15.0
-scipy>=1.10.0
+matplotlib>=3.7
+mip>=1.17
+highsbox>=1.15
