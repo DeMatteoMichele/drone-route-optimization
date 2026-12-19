@@ -1,6 +1,5 @@
 """Building data: inspection points, charging base and flight graph."""
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,7 +60,7 @@ def load_building(building_name, cfg):
     centroid of the building. Returns the table of all points, indexed
     from 1, and the index of the base.
     """
-    nodes = pd.read_csv(os.path.join(DATA_DIR, building_name))
+    nodes = pd.read_csv(DATA_DIR / building_name)
     nodes["is_base"] = False
     nodes["is_entry_point"] = nodes["y"] <= cfg.y_entry_point
 

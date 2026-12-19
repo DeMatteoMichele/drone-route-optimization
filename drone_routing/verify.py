@@ -16,12 +16,23 @@ from drone_routing.clustering import valid_service_nodes
 from drone_routing.data import BUILDINGS, build_graph, load_building
 
 
+def stored_solutions(summary):
+    """Name, tours and objective of each complete solution in the summary."""
+    clustered, global_run = summary["cluster"], summary["global"]
+    if clustered and clustered["complete"]:
+        tours = [tour for cluster in clustered["clusters"] for tour in cluster["trips"]]
+        yield "clustered", tours, clustered["objective"]
+    if global_run and global_run["trips"]:
+        yield "global", global_run["trips"], global_run["objective"]
+
+
 def parse_tour(text, base):
     """Inverse of model.format_path: the base is written as 0."""
     return [base if node == "0" else int(node) for node in text.split("-")]
 
 
 def check_tours(name, tours, objective, graph, base, battery, required):
+    """Print the outcome for one solution and return the problems found."""
     errors = []
     total_time = 0.0
     covered = set()
@@ -42,14 +53,12 @@ def check_tours(name, tours, objective, graph, base, battery, required):
     uncovered = required - covered
     if uncovered:
         errors.append(f"{name}: {len(uncovered)} inspection points not covered")
-    if objective is not None and abs(total_time - objective) > 0.01:
+    if abs(total_time - objective) > 0.01:
         errors.append(f"{name}: flight time {total_time:.2f} != stored objective {objective:.2f}")
 
-    status = "OK" if not errors else "FAILED"
     print(
-        f"{name}: {len(tours)} trip{'s' if len(tours) != 1 else ''}, "
-        f"{len(required & covered)}/{len(required)} points covered, "
-        f"flight time {total_time:.2f} -> {status}"
+        f"{name}: {len(tours)} trip(s), {len(required & covered)}/{len(required)} points covered, "
+        f"flight time {total_time:.2f} -> {'FAILED' if errors else 'OK'}"
     )
     return errors
 
@@ -62,33 +71,17 @@ def main(argv=None):
     with open(args.summary) as f:
         summary = json.load(f)
 
-    building_name = summary["building"]
-    cfg = BUILDINGS[building_name]
-    building, base = load_building(building_name, cfg)
+    cfg = BUILDINGS[summary["building"]]
+    building, base = load_building(summary["building"], cfg)
     graph = build_graph(building)
     required = set(valid_service_nodes(graph, building, base))
 
-    errors = []
-    checked = 0
-    if summary.get("cluster") and summary["cluster"].get("complete"):
-        tours = [
-            parse_tour(t, base) for c in summary["cluster"]["clusters"] for t in c["trips"]
-        ]
-        errors += check_tours(
-            "clustered", tours, summary["cluster"]["objective"], graph, base,
-            cfg.battery_capacity, required,
-        )
-        checked += 1
-    if summary.get("global") and summary["global"].get("trips"):
-        tours = [parse_tour(t, base) for t in summary["global"]["trips"]]
-        errors += check_tours(
-            "global", tours, summary["global"]["objective"], graph, base,
-            cfg.battery_capacity, required,
-        )
-        checked += 1
+    solutions = list(stored_solutions(summary))
+    errors = [] if solutions else ["no complete solution to check"]
+    for name, trips, objective in solutions:
+        tours = [parse_tour(trip, base) for trip in trips]
+        errors += check_tours(name, tours, objective, graph, base, cfg.battery_capacity, required)
 
-    if not checked:
-        errors.append("no complete solution to check")
     for error in errors:
         print(f"ERROR: {error}")
     sys.exit(1 if errors else 0)
